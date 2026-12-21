@@ -82,6 +82,7 @@ label input:not([type=checkbox]),label select{display:block;width:100%;margin-to
   <section class="box">
     <h2>หัวกระดาษ</h2>
     <label class="chk"><input id="hdr" type="checkbox" checked><span>แสดงเครดิตร้าน + กล่องเช็คสี CMYK<small>อยู่ในแถบเศษบนสุด ถูกตัดทิ้งตั้งแต่มีดแรก</small></span></label>
+    <label class="chk"><input id="artColors" type="checkbox" checked><span>แถบเช็คสีจากภาพสติ๊กเกอร์<small>ดึงสีเด่นของแต่ละลายมาพิมพ์พร้อมรหัสสี ไว้เทียบว่าสีออกตรงไหม</small></span></label>
     <label>ชื่อร้าน<input id="brand" type="text" value="KK STICKER" maxlength="40"></label>
   </section>
   <section class="box">
@@ -146,7 +147,7 @@ function readSettings(){
   return{pw,ph,orient:$('#orient').value,margin:Math.max(0,n('margin')),gap:Math.max(0,n('gap')),inset:Math.max(0,n('inset')),
     rotate:$('#rotate').checked,crop:$('#crop').checked,guides:$('#guides').checked,shapeCut:$('#shapeCut').checked,
     shape:$('#shape').value,radius:Math.max(0,n('radius')),markLen:Math.max(1,n('markLen')),
-    hdr:$('#hdr').checked,brand:$('#brand').value.trim()||'KK STICKER'};
+    hdr:$('#hdr').checked,artColors:$('#artColors').checked,brand:$('#brand').value.trim()||'KK STICKER'};
 }
 
 /* ---------- guillotine layout ---------- */
@@ -317,6 +318,24 @@ function contourOf(d,s){
   }
   C.contour[key]=polys;return polys;
 }
+function palette(d){
+  if(d.pal)return d.pal;
+  const S=64,cv=document.createElement('canvas');cv.width=cv.height=S;const c=cv.getContext('2d',{willReadFrequently:true});
+  const nw=d.img.naturalWidth||d.img.width||1,nh=d.img.naturalHeight||d.img.height||1,sc=Math.min(S/nw,S/nh);
+  c.drawImage(d.img,0,0,nw*sc,nh*sc);const a=c.getImageData(0,0,S,S).data,bk=new Map();let tot=0;
+  for(let i=0;i<a.length;i+=4){if(a[i+3]<250)continue;tot++;const k=(a[i]>>3)<<10|(a[i+1]>>3)<<5|(a[i+2]>>3);
+    const e=bk.get(k)||{n:0,r:0,g:0,b:0};e.n++;e.r+=a[i];e.g+=a[i+1];e.b+=a[i+2];bk.set(k,e)}
+  const all=[...bk.values()].sort((x,y)=>y.n-x.n).map(e=>({rgb:[e.r/e.n|0,e.g/e.n|0,e.b/e.n|0],n:e.n})),out=[];
+  for(const col of all){const f=out.find(o=>dist(o.rgb,col.rgb)<48);if(f){f.n+=col.n;continue}out.push({...col});if(out.length>=8)break}
+  d.pal=out.filter(o=>o.n>=tot*0.015).sort((x,y)=>y.n-x.n).map(o=>o.rgb);return d.pal;
+}
+const dist=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
+const hex=c=>'#'+c.map(v=>v.toString(16).padStart(2,'0')).join('').toUpperCase();
+function sheetColors(sh,max){
+  const ds=[...new Set(sh.blocks.map(b=>b.d))],pals=ds.map(palette),out=[];
+  for(let i=0;i<8&&out.length<max;i++)for(const p of pals){if(out.length>=max)break;const c=p[i];if(c&&!out.some(o=>dist(o,c)<30))out.push(c)}
+  return out;
+}
 const tp=(p,it)=>it.rot?[it.x+it.ow-p[1],it.y+p[0]]:[it.x+p[0],it.y+p[1]];
 
 /* ---------- drawing (shared by preview / PDF / SVG) ---------- */
@@ -336,6 +355,12 @@ function drawSheet(P,sh,r,s,screen){
     const A=r.area,y0=A.y-A.hb,bs=5,gp=1,x0=A.x+A.w-4*bs-3*gp,idx=r.sheets.indexOf(sh)+1;
     CMYK.forEach(([nm,cm],i)=>{const x=x0+i*(bs+gp);P.box(x,y0+0.5,bs,bs,cm);P.text(nm,x+bs/2,y0+0.5+bs/2+1,7,true,nm==='Y'?[0,0,0,1]:[0,0,0,0],'center')});
     P.text(s.brand,A.x,y0+4.6,13,true,[0,0,0,1],'left');
+    if(s.artColors&&P.rgbBox){
+      const sw=10,sg=1,sx0=A.x+Math.max(62,s.brand.length*3+6),room=x0-4-sx0,max=Math.max(0,Math.min(12,Math.floor((room+sg)/(sw+sg))));
+      sheetColors(sh,max).forEach((c,i)=>{const x=sx0+i*(sw+sg),lum=0.299*c[0]+0.587*c[1]+0.114*c[2];
+        P.rgbBox(x,y0+0.5,sw,bs,c);if(lum>235){P.style('guide');P.rect(x,y0+0.5,sw,bs)}
+        P.text(hex(c),x+sw/2,y0+0.5+bs/2+0.6,4.2,true,lum>140?[0,0,0,1]:[0,0,0,0],'center')});
+    }
     const t=new Date(),dt=`${t.getDate()}/${t.getMonth()+1}/${t.getFullYear()}`;
     P.text(`Sheet ${idx}/${r.sheets.length}  ·  ${sh.count} pcs  ·  ${dt}  ·  print at 100%`,A.x,y0+7,6,false,[0,0,0,0.6],'left');
   }
@@ -362,6 +387,7 @@ function canvasPen(c,k){
     ellipse(cx,cy,rx,ry){c.beginPath();c.ellipse(cx*k,cy*k,rx*k,ry*k,0,0,Math.PI*2);c.stroke()},
     poly(p){c.beginPath();p.forEach(([x,y],i)=>i?c.lineTo(x*k,y*k):c.moveTo(x*k,y*k));c.closePath();c.stroke()},
     box(x,y,w,h,cm){c.fillStyle=cmyk2rgb(cm);c.fillRect(x*k,y*k,w*k,h*k)},
+    rgbBox(x,y,w,h,rgb){c.fillStyle=`rgb(${rgb})`;c.fillRect(x*k,y*k,w*k,h*k)},
     text(t,x,y,pt,b,cm,al){c.fillStyle=cmyk2rgb(cm);c.font=`${b?700:400} ${pt*PT*k}px Helvetica,Arial,sans-serif`;c.textAlign=al;c.textBaseline='alphabetic';c.fillText(t,x*k,y*k)},
     image(it){const C=prep(it.d,st);c.save();c.translate(it.x*k,it.y*k);if(it.rot){c.translate(it.ow*k,0);c.rotate(Math.PI/2)}
       c.drawImage(C.cv,0,0,it.d.w*k,it.d.h*k);c.restore()}};
@@ -371,7 +397,7 @@ function canvasPen(c,k){
 function renderDesigns(){
   $('#designs').innerHTML=designs.map(d=>`<div class="dz" data-id="${d.id}">
     <img src="${d.thumb}" alt="">
-    <div><div class="nm">${esc(d.name)}</div><div class="max" id="max${d.id}"></div></div>
+    <div><div class="nm">${esc(d.name)}</div><div class="max" id="max${d.id}"></div><div class="pal">${palette(d).slice(0,6).map(c=>`<i style="background:rgb(${c})" title="${hex(c)}"></i>`).join('')}</div></div>
     <button class="x" type="button" data-act="del" aria-label="ลบ ${esc(d.name)}">×</button>
     <div class="row row3 f">
       <label>กว้าง มม.<input type="number" step="0.5" min="1" data-k="w" value="${d.w}"></label>
@@ -480,6 +506,7 @@ async function makePdf(auto){
       rrect(x,y,w,h,rr){pdf.roundedRect(x,y,w,h,rr,rr,'S')},ellipse(cx,cy,rx,ry){pdf.ellipse(cx,cy,rx,ry,'S')},
       poly(p){const d=[];for(let i=1;i<p.length;i++)d.push([p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]]);pdf.lines(d,p[0][0],p[0][1],[1,1],'S',true)},
       box(x,y,w,h,cm){pdf.setFillColor(...cm);pdf.rect(x,y,w,h,'F')},
+      rgbBox(x,y,w,h,rgb){pdf.setFillColor(...rgb);pdf.rect(x,y,w,h,'F')},
       text(t,x,y,pt,b,cm,al){pdf.setFont('helvetica',b?'bold':'normal');pdf.setFontSize(pt);pdf.setTextColor(...cm);pdf.text(t.replace(/·/g,'-'),x,y,{align:al})},
       image(it){prep(it.d,s);const[u,key]=url(it.d,it.rot);pdf.addImage(u,'PNG',it.x,it.y,it.ow,it.oh,key,'FAST')}};
     r.sheets.forEach((sh,i)=>{if(i)pdf.addPage([r.W,r.H],r.W>r.H?'landscape':'portrait');drawSheet(pen,sh,r,s,false);
@@ -526,6 +553,7 @@ syncUI();addDemo();
 .dz .x{width:44px;height:44px;border:0;background:none;font-size:24px;color:var(--mute);cursor:pointer;border-radius:8px}
 .dz .x:hover{color:var(--red)}
 .dz .f{grid-column:1/-1}
+.dz .pal{display:flex;gap:3px;margin-top:3px}.dz .pal i{width:14px;height:14px;border-radius:3px;box-shadow:inset 0 0 0 1px #0002}
 .dz .chk{align-self:end;margin:0 0 9px}
 </style>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
